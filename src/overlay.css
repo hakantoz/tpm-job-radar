@@ -1,0 +1,121 @@
+/* ══════════════════════════════════════════════════════
+   TPM JOB RADAR — LinkedIn Overlay Styles
+   ══════════════════════════════════════════════════════ */
+
+@import url('https://fonts.googleapis.com/css2?family=Space+Mono:wght@700&display=swap');
+
+/* ── FLOATING PANEL ─────────────────────────────────── */
+#tpm-floating-panel {
+  position: fixed;
+  bottom: 24px;
+  right: 24px;
+  z-index: 99999;
+  font-family: 'DM Sans', -apple-system, sans-serif;
+  user-select: none;
+}
+
+#tpm-panel-toggle {
+  width: 52px;
+  height: 52px;
+  background: linear-gradient(135deg, #0a0f1e, #0d1b3e);
+  border: 1px solid #1e2d47;
+  border-radius: 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(0, 212, 255, 0.15);
+  transition: all 0.2s;
+}
+
+#tpm-panel-toggle:hover {
+  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(0, 212, 255, 0.4);
+  transform: translateY(-2px);
+}
+
+#tpm-panel-body {
+  position: absolute;
+  bottom: 60px;
+  right: 0;
+  width: 220px;
+  background: #0a0f1e;
+  border: 1px solid #1e2d47;
+  border-radius: 12px;
+  padding: 12px;
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.6);
+  animation: tpmSlideIn 0.15s ease;
+}
+
+@keyframes tpmSlideIn {
+  from { opacity: 0; transform: translateY(8px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+.tpm-panel-header {
+  font-size: 10px;
+  font-weight: 600;
+  color: #64748b;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  margin-bottom: 6px;
+}
+
+.tpm-quick-btns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.tpm-quick-btns button {
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: #111827;
+  border: 1px solid #1e2d47;
+  color: #e2e8f0;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s;
+  font-family: inherit;
+}
+
+.tpm-quick-btns button:hover {
+  border-color: #00d4ff;
+  color: #00d4ff;
+  background: rgba(0, 212, 255, 0.08);
+}
+
+.tpm-job-count {
+  margin-top: 10px;
+  padding: 6px 8px;
+  background: #111827;
+  border: 1px solid #1e2d47;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #00d4ff;
+  font-family: 'Space Mono', monospace;
+  text-align: center;
+}
+
+/* ── JOB CARD BADGE BASE ────────────────────────────── */
+.tpm-radar-badge,
+.tpm-repeat-badge,
+.tpm-applicant-badge,
+.tpm-salary-badge,
+.tpm-ats-badge {
+  pointer-events: none;
+  transition: opacity 0.2s;
+}
+
+/* ── HOT JOB PULSE ANIMATION ────────────────────────── */
+@keyframes tpmHotPulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(255, 71, 87, 0.4); }
+  50%       { box-shadow: 0 0 0 6px rgba(255, 71, 87, 0); }
+}
+
+.tpm-radar-badge[style*="ff4757"],
+.tpm-radar-badge[style*="ff6b6b"] {
+  animation: tpmHotPulse 2.5s infinite;
+}

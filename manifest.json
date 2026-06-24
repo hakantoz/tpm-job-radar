@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "TPM Job Radar — LinkedIn Enhancer",
-  "version": "2.1.0",
-  "description": "Supercharge LinkedIn for TPM roles: freshness badges, resume match scores, custom keywords, day/night mode, and more.",
+  "version": "2.3.0",
+  "description": "Supercharge LinkedIn for TPM roles: freshness badges, resume match, hiring manager posts for top 100 companies + GPU/AI sector, custom company search, checkboxes, and more.",
   "permissions": [
     "storage",
     "activeTab",

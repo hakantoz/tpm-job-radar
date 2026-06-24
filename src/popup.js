@@ -1,5 +1,5 @@
 // ══════════════════════════════════════════════════════════
-// TPM JOB RADAR v2.1 — Popup JS
+// TPM JOB RADAR v2.3 — Popup JS
 // ══════════════════════════════════════════════════════════
 
 const state = {
@@ -32,7 +32,7 @@ function showToast(msg, type = 'success') {
 }
 
 // ── LOAD ──────────────────────────────────────────────────
-chrome.storage.local.get(['tpmRadarState'], (result) => {
+chrome.storage.local.get(['tpmRadarState', 'hmState'], (result) => {
   if (result && result.tpmRadarState) {
     const s = result.tpmRadarState;
     if (s.settings)        Object.assign(state.settings, s.settings);
@@ -47,12 +47,36 @@ chrome.storage.local.get(['tpmRadarState'], (result) => {
     if (s.customKeywords)   state.customKeywords   = s.customKeywords;
     if (s.resumeProfile)    state.resumeProfile    = s.resumeProfile;
   }
+  // Load hiring state
+  if (result && result.hmState) {
+    const h = result.hmState;
+    if (h.checkedIds)     hmCheckedIds     = new Set(h.checkedIds);
+    if (h.pinnedIds)      hmPinnedIds      = new Set(h.pinnedIds);
+    if (h.customCompanies) hmCustomCompanies = h.customCompanies;
+    if (h.selectedKw)     hmSelectedKw     = h.selectedKw;
+    if (h.selectedHours)  hmSelectedHours  = h.selectedHours;
+    if (h.selectedCat)    hmSelectedCat    = h.selectedCat;
+  }
   renderAll();
   applyTheme(state.settings.theme, false);
+  renderHMCompanies();
+  syncHMKwChips();
+  syncHMTimeChips();
+  syncHMCatChips();
 });
 
 function saveState() {
   chrome.storage.local.set({ tpmRadarState: state });
+}
+function saveHMState() {
+  chrome.storage.local.set({ hmState: {
+    checkedIds:      Array.from(hmCheckedIds),
+    pinnedIds:       Array.from(hmPinnedIds),
+    customCompanies: hmCustomCompanies,
+    selectedKw:      hmSelectedKw,
+    selectedHours:   hmSelectedHours,
+    selectedCat:     hmSelectedCat,
+  }});
 }
 
 // ── THEME ─────────────────────────────────────────────────
@@ -209,13 +233,11 @@ function updateUrlPreview() {
     state.selectedKeyword.replace(/ /g, '+') + '</span>';
 }
 
-// ── URL BAR (top of search panel) ────────────────────────
 function updateUrlBar() {
   const url = buildUrl();
   const display = document.getElementById('urlBarDisplay');
   const btn     = document.getElementById('urlCopyBtn');
   if (!display) return;
-  // Show shortened version
   try {
     const u = new URL(url);
     const kw = u.searchParams.get('keywords') || '';
@@ -240,10 +262,10 @@ function updateUrlBar() {
         }, 3000);
       });
     });
-    // Also copy on click of the display text
     display.addEventListener('click', () => btn.click());
   }
 }
+
 function buildUrl() {
   const kw  = encodeURIComponent(state.selectedKeyword);
   const sec = state.selectedMinutes * 60;
@@ -256,6 +278,7 @@ function buildUrl() {
   if (wt) url += '&f_WT=' + wt;
   return url;
 }
+
 function openSearch() {
   state.stats.searches++;
   saveState(); updateStats();
@@ -285,7 +308,6 @@ function parseResumeText(text) {
   const lower = text.toLowerCase();
   const allKw = new Set();
   TPM_KW_BASE.forEach(k => { if (lower.includes(k)) allKw.add(k); });
-
   text.split(/\n/).forEach(line => {
     const l = line.trim().toLowerCase();
     if (!l || l.length > 120) return;
@@ -295,7 +317,6 @@ function parseResumeText(text) {
       });
     }
   });
-
   const yrMatch   = text.match(/(\d+)\+?\s*years?/i);
   const years     = yrMatch ? parseInt(yrMatch[1]) : 0;
   const seniority =
@@ -303,33 +324,25 @@ function parseResumeText(text) {
     /\bdirector\b/i.test(text)                 ? 'Director'  :
     /sr\.?\s*principal|staff/i.test(text)      ? 'Principal' :
     /\bsenior\b|sr\./i.test(text)              ? 'Senior'    : 'Mid';
-
   return { keywords: Array.from(allKw), years, seniority };
 }
 
 function showResumeSuccess(profile, source) {
-  // Status banner
   const banner = document.getElementById('resumeStatusBanner');
   banner.style.display = 'block';
   banner.style.cssText = 'display:block;padding:10px 12px;border-radius:10px;margin-bottom:10px;font-size:12px;font-weight:600;line-height:1.5;background:rgba(5,150,105,.12);border:1px solid #10b981;color:#6ee7b7;';
   banner.innerHTML = '✅ Profile indexed from ' + source + '<br>' +
     '<span style="font-weight:400;color:#a7f3d0">' + profile.keywords.length + ' keywords · ' +
     profile.seniority + ' level · ' + (profile.years || '?') + '+ yrs experience</span>';
-
-  // Drop zone
   document.getElementById('resumeDrop').classList.add('loaded');
   document.getElementById('dropIcon').textContent  = '✅';
   document.getElementById('dropTitle').textContent = 'Profile Loaded';
   document.getElementById('dropSub').textContent   = 'Click to replace · ' + profile.keywords.length + ' keywords indexed';
-
-  // Stats
   document.getElementById('resumeStatsSection').style.display = 'block';
   document.getElementById('rs-years').textContent    = profile.years || '?';
   document.getElementById('rs-keywords').textContent = profile.keywords.length;
   document.getElementById('rs-level').textContent    = profile.seniority;
   document.getElementById('rs-custom').textContent   = state.customKeywords.length;
-
-  // Keyword cloud
   const cloud = document.getElementById('kwCloud');
   cloud.innerHTML = '';
   profile.keywords.slice(0, 32).forEach(kw => {
@@ -337,8 +350,6 @@ function showResumeSuccess(profile, source) {
     t.className = 'kw-tag'; t.textContent = kw;
     cloud.appendChild(t);
   });
-
-  // Toast
   showToast('Profile indexed — ' + profile.keywords.length + ' keywords · ' + profile.seniority, 'success');
 }
 
@@ -352,7 +363,6 @@ function clearResumeUI() {
   document.getElementById('liParseResult').style.display = 'none';
 }
 
-// File upload
 document.getElementById('resumeDrop').addEventListener('click', () => {
   document.getElementById('resume-file-input').click();
 });
@@ -369,7 +379,6 @@ document.getElementById('resume-file-input').addEventListener('change', (e) => {
   reader.readAsText(file);
 });
 
-// Drag & drop
 const drop = document.getElementById('resumeDrop');
 drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.style.borderColor = 'var(--accent)'; });
 drop.addEventListener('dragleave', ()  => { drop.style.borderColor = ''; });
@@ -386,7 +395,6 @@ drop.addEventListener('drop', (e) => {
   reader.readAsText(file);
 });
 
-// Paste + parse
 document.getElementById('parsePaste').addEventListener('click', () => {
   const text = document.getElementById('resumePaste').value.trim();
   if (!text) { showToast('Please paste some text first', 'error'); return; }
@@ -395,39 +403,26 @@ document.getElementById('parsePaste').addEventListener('click', () => {
   showResumeSuccess(state.resumeProfile, 'pasted text');
 });
 
-// ── LINKEDIN URL IMPORT ───────────────────────────────────
-// Since LinkedIn blocks direct fetch, we open the profile URL
-// in a background tab, wait for the content script to read
-// the page text, and parse it. As a simpler/working approach
-// we fetch via the tab's scripting API.
 document.getElementById('parseLinkedIn').addEventListener('click', async () => {
   let rawInput = document.getElementById('linkedinUrl').value.trim();
-  // Expand alias: "hstoz" or "/in/hstoz" -> full URL
   let url = rawInput;
   if (!url.startsWith('http')) {
-    // Strip leading slashes/in/ if present
-    const alias = url.replace(/^\/?(in\/)?/, '').split('/')[0].trim();
+    const alias = url.replace(/^\/?(?:in\/)?/, '').split('/')[0].trim();
     if (!alias) { showToast('Enter a LinkedIn alias or full URL', 'error'); return; }
     url = 'https://www.linkedin.com/in/' + alias;
-    document.getElementById('linkedinUrl').value = url; // show expanded
+    document.getElementById('linkedinUrl').value = url;
   }
   if (!url.includes('linkedin.com/in/')) {
     showToast('Enter a valid LinkedIn alias (e.g. hstoz) or full URL', 'error');
     return;
   }
-
   const btn   = document.getElementById('parseLinkedIn');
   const label = document.getElementById('liParseLabel');
   const result = document.getElementById('liParseResult');
-
   btn.disabled = true;
   label.innerHTML = '<span class="spinner"></span> Opening profile…';
-
   try {
-    // Open the LinkedIn profile in a new tab
     const tab = await chrome.tabs.create({ url, active: false });
-
-    // Wait for tab to finish loading
     await new Promise((resolve, reject) => {
       let attempts = 0;
       const check = setInterval(() => {
@@ -438,53 +433,30 @@ document.getElementById('parseLinkedIn').addEventListener('click', async () => {
         });
       }, 800);
     });
-
     label.innerHTML = '<span class="spinner"></span> Reading profile…';
-
-    // Execute script in the tab to extract text
     const [injected] = await chrome.scripting.executeScript({
       target: { tabId: tab.id },
-      func: () => {
-        // Pull key LinkedIn profile sections
-        const sections = [
-          document.querySelector('.text-body-medium')?.innerText || '',           // headline
-          document.querySelector('#about + .display-flex .inline-show-more-text')?.innerText || '',
-          document.querySelector('.artdeco-card .pvs-list')?.innerText || '',      // experience
-          ...Array.from(document.querySelectorAll('[class*="skill"] span, .pvs-list__item--with-top-padding')).map(e=>e.innerText),
-        ];
-        return document.body.innerText.slice(0, 6000);
-      }
+      func: () => document.body.innerText.slice(0, 6000)
     });
-
-    // Close the tab
     chrome.tabs.remove(tab.id);
-
     const pageText = injected.result || '';
-    if (!pageText || pageText.length < 100) {
-      throw new Error('Could not read profile — LinkedIn may have blocked access');
-    }
-
+    if (!pageText || pageText.length < 100) throw new Error('Could not read profile — LinkedIn may have blocked access');
     state.resumeProfile = parseResumeText(pageText);
     saveState(); notifyContent();
     showResumeSuccess(state.resumeProfile, 'LinkedIn profile');
-
     result.style.display = 'block';
     result.innerHTML = '✅ <strong>Successfully parsed LinkedIn profile</strong><br>' +
-      'Found ' + state.resumeProfile.keywords.length + ' keywords · Level: ' + state.resumeProfile.seniority +
-      (state.resumeProfile.years ? ' · ' + state.resumeProfile.years + '+ years' : '');
-
+      'Found ' + state.resumeProfile.keywords.length + ' keywords · Level: ' + state.resumeProfile.seniority;
   } catch (err) {
     showToast('Parse failed: ' + err.message, 'error');
     result.style.display = 'block';
-    result.innerHTML = '❌ <strong>Could not parse profile</strong><br>' +
-      err.message + '<br><span style="color:#94a3b8">Tip: paste your LinkedIn "About" + Skills text manually instead.</span>';
+    result.innerHTML = '❌ <strong>Could not parse profile</strong><br>' + err.message;
   } finally {
     btn.disabled = false;
     label.textContent = '🔍 Parse LinkedIn Profile';
   }
 });
 
-// Clear resume
 document.getElementById('clearResume').addEventListener('click', () => {
   state.resumeProfile = null;
   saveState(); notifyContent();
@@ -541,10 +513,378 @@ function renderAll() {
   updateStats();
 }
 
-// ── SCRIPTING PERMISSION CHECK ────────────────────────────
-// The LinkedIn URL parser needs 'scripting' permission.
-// Gracefully disable the button if not available.
 if (!chrome.scripting) {
   document.getElementById('parseLinkedIn').disabled = true;
   document.getElementById('liParseLabel').textContent = '🔍 Parse LinkedIn (paste text instead)';
 }
+
+
+// ══════════════════════════════════════════════════════════
+// HIRING MANAGER TAB v2.3
+// ══════════════════════════════════════════════════════════
+
+// ── Company database ──────────────────────────────────────
+const BUILT_IN_COMPANIES = [
+  // ⭐ Pinned by default (user's top picks)
+  { id:'amazon',      name:'Amazon',        emoji:'🟠', sector:'big-tech', industry:'E-Commerce/Cloud',   li:'amazon',                  pinDefault:true },
+  { id:'google',      name:'Google',        emoji:'🔵', sector:'big-tech', industry:'Software/AI',         li:'google',                  pinDefault:true },
+  { id:'oracle',      name:'Oracle',        emoji:'🔴', sector:'enterprise',industry:'Enterprise/Cloud',   li:'oracle',                  pinDefault:true },
+  { id:'coreweave',   name:'CoreWeave',     emoji:'🖥', sector:'gpu',      industry:'GPU Cloud / AI Infra',li:'coreweave',               pinDefault:true },
+  { id:'liquidstack', name:'LiquidStack',   emoji:'💧', sector:'gpu',      industry:'Data Center Cooling', li:'liquidstack',             pinDefault:true },
+
+  // GPU / AI Infrastructure sector
+  { id:'nvidia-gpu',  name:'NVIDIA',        emoji:'💚', sector:'gpu',      industry:'GPU / AI Chips',      li:'nvidia' },
+  { id:'lambdalabs',  name:'Lambda Labs',   emoji:'λ',  sector:'gpu',      industry:'GPU Cloud',           li:'lambda-labs' },
+  { id:'vast-ai',     name:'Vast.ai',       emoji:'⚡', sector:'gpu',      industry:'GPU Marketplace',     li:'vast-ai' },
+  { id:'runpod',      name:'RunPod',        emoji:'🏃', sector:'gpu',      industry:'GPU Cloud',           li:'runpod' },
+  { id:'crusoe',      name:'Crusoe Energy', emoji:'🌿', sector:'gpu',      industry:'Sustainable GPU',     li:'crusoe-energy' },
+  { id:'nebius',      name:'Nebius',        emoji:'🌌', sector:'gpu',      industry:'AI Cloud / GPU',      li:'nebius-ai' },
+  { id:'together-ai', name:'Together AI',   emoji:'🤝', sector:'gpu',      industry:'AI Inference Cloud',  li:'together-ai' },
+  { id:'groq',        name:'Groq',          emoji:'⚡', sector:'gpu',      industry:'AI Inference / LPU',  li:'groq-inc' },
+  { id:'cerebras',    name:'Cerebras',      emoji:'🧠', sector:'gpu',      industry:'AI Chips',            li:'cerebras-systems' },
+  { id:'sambanova',   name:'SambaNova',     emoji:'🔶', sector:'gpu',      industry:'AI Chips / Cloud',    li:'sambanova-systems' },
+  { id:'graphcore',   name:'Graphcore',     emoji:'📊', sector:'gpu',      industry:'AI Chips (IPU)',      li:'graphcore' },
+  { id:'nscale',      name:'Nscale',        emoji:'📡', sector:'gpu',      industry:'GPU Cloud',           li:'nscale-ai' },
+  { id:'volterra',    name:'Volterra',      emoji:'⚡', sector:'gpu',      industry:'GPU Edge Cloud',      li:'volterra' },
+  { id:'equinix',     name:'Equinix Metal', emoji:'🏗', sector:'gpu',      industry:'Bare Metal / GPU',    li:'equinix' },
+  { id:'datacrunch',  name:'DataCrunch',    emoji:'💾', sector:'gpu',      industry:'GPU Cloud',           li:'datacrunch' },
+  { id:'oci-gpu',     name:'Oracle Cloud (GPU)',emoji:'🔴',sector:'gpu',   industry:'GPU / AI Cloud',      li:'oracle' },
+
+  // Big Tech
+  { id:'microsoft',   name:'Microsoft',     emoji:'🟦', sector:'big-tech', industry:'Software/Cloud',      li:'microsoft' },
+  { id:'apple',       name:'Apple',         emoji:'🍎', sector:'big-tech', industry:'Consumer Tech',        li:'apple' },
+  { id:'meta',        name:'Meta',          emoji:'🟣', sector:'big-tech', industry:'Social/AI',            li:'meta' },
+  { id:'intel',       name:'Intel',         emoji:'💙', sector:'big-tech', industry:'Semiconductors',       li:'intel-corporation' },
+  { id:'nvidia',      name:'NVIDIA',        emoji:'💚', sector:'big-tech', industry:'AI/GPU',               li:'nvidia' },
+  { id:'qualcomm',    name:'Qualcomm',      emoji:'🔴', sector:'big-tech', industry:'Semiconductors/AI',    li:'qualcomm' },
+  { id:'amd',         name:'AMD',           emoji:'🔴', sector:'big-tech', industry:'Semiconductors',       li:'advanced-micro-devices-amd-' },
+  { id:'arm',         name:'Arm Holdings',  emoji:'💪', sector:'big-tech', industry:'Chip Architecture',    li:'arm-holdings' },
+
+  // Cloud / AI
+  { id:'anthropic',   name:'Anthropic',     emoji:'🤖', sector:'cloud',    industry:'AI Research',          li:'anthropic' },
+  { id:'openai',      name:'OpenAI',        emoji:'🧠', sector:'cloud',    industry:'AI Research',          li:'openai' },
+  { id:'aws',         name:'AWS',           emoji:'☁️', sector:'cloud',    industry:'Cloud',                li:'amazon-web-services' },
+  { id:'gcloud',      name:'Google Cloud',  emoji:'🌩', sector:'cloud',    industry:'Cloud/AI',             li:'google-cloud' },
+  { id:'databricks',  name:'Databricks',    emoji:'🧱', sector:'cloud',    industry:'Data/AI',              li:'databricks' },
+  { id:'snowflake',   name:'Snowflake',     emoji:'❄️', sector:'cloud',    industry:'Data Cloud',           li:'snowflake-computing' },
+  { id:'palantir',    name:'Palantir',      emoji:'🔮', sector:'cloud',    industry:'Data/AI',              li:'palantir-technologies' },
+  { id:'cloudflare',  name:'Cloudflare',    emoji:'🟠', sector:'cloud',    industry:'Network/Security',     li:'cloudflare' },
+  { id:'datadog',     name:'Datadog',       emoji:'🐕', sector:'cloud',    industry:'Observability',        li:'datadog' },
+  { id:'huggingface', name:'Hugging Face',  emoji:'🤗', sector:'cloud',    industry:'AI/ML Platform',       li:'huggingfaceai' },
+  { id:'github',      name:'GitHub',        emoji:'⚫', sector:'cloud',    industry:'Dev Tools/AI',         li:'github' },
+  { id:'scaleai',     name:'Scale AI',      emoji:'⚖️', sector:'cloud',    industry:'AI Data',              li:'scaleai' },
+
+  // Enterprise
+  { id:'sap',         name:'SAP',           emoji:'🟡', sector:'enterprise',industry:'ERP/Cloud',           li:'sap' },
+  { id:'salesforce',  name:'Salesforce',    emoji:'☁️', sector:'enterprise',industry:'CRM/Cloud',           li:'salesforce' },
+  { id:'servicenow',  name:'ServiceNow',    emoji:'🟢', sector:'enterprise',industry:'IT Workflows',        li:'servicenow' },
+  { id:'workday',     name:'Workday',       emoji:'🔷', sector:'enterprise',industry:'HR/Finance Cloud',    li:'workday' },
+  { id:'adobe',       name:'Adobe',         emoji:'🔺', sector:'enterprise',industry:'Creative/Cloud',      li:'adobe' },
+  { id:'ibm',         name:'IBM',           emoji:'🔵', sector:'enterprise',industry:'Enterprise/AI',       li:'ibm' },
+  { id:'cisco',       name:'Cisco',         emoji:'🌐', sector:'enterprise',industry:'Networking/Security', li:'cisco' },
+  { id:'paloalto',    name:'Palo Alto Networks',emoji:'🛡',sector:'enterprise',industry:'Cybersecurity',    li:'palo-alto-networks' },
+  { id:'crowdstrike', name:'CrowdStrike',   emoji:'🦅', sector:'enterprise',industry:'Cybersecurity',       li:'crowdstrike' },
+  { id:'atlassian',   name:'Atlassian',     emoji:'🔵', sector:'enterprise',industry:'Dev Tools',           li:'atlassian' },
+  { id:'okta',        name:'Okta',          emoji:'🔵', sector:'enterprise',industry:'Identity/Security',   li:'okta' },
+  { id:'zoom',        name:'Zoom',          emoji:'🔵', sector:'enterprise',industry:'Video Comms',         li:'zoom-video-communications' },
+  { id:'hubspot',     name:'HubSpot',       emoji:'🟠', sector:'enterprise',industry:'CRM/Marketing',       li:'hubspot' },
+
+  // Fintech
+  { id:'stripe',      name:'Stripe',        emoji:'💜', sector:'fintech',   industry:'Payments',            li:'stripe' },
+  { id:'visa',        name:'Visa',          emoji:'💳', sector:'fintech',   industry:'Payments',            li:'visa' },
+  { id:'mastercard',  name:'Mastercard',    emoji:'🔴', sector:'fintech',   industry:'Payments',            li:'mastercard' },
+  { id:'paypal',      name:'PayPal',        emoji:'🔵', sector:'fintech',   industry:'Fintech',             li:'paypal' },
+  { id:'square',      name:'Square / Block',emoji:'◼️', sector:'fintech',   industry:'Fintech',             li:'square' },
+  { id:'intuit',      name:'Intuit',        emoji:'💰', sector:'fintech',   industry:'Finance Software',    li:'intuit' },
+  { id:'jpmorgan',    name:'JPMorgan Chase',emoji:'🏦', sector:'fintech',   industry:'Banking/Tech',        li:'jpmorgan-chase' },
+  { id:'robinhood',   name:'Robinhood',     emoji:'🟢', sector:'fintech',   industry:'Invest/Fintech',      li:'robinhood-markets' },
+
+  // E-Commerce / Delivery
+  { id:'shopify',     name:'Shopify',       emoji:'🛍', sector:'ecommerce', industry:'E-Commerce',          li:'shopify' },
+  { id:'uber',        name:'Uber',          emoji:'⚫', sector:'ecommerce', industry:'Ride/Delivery',       li:'uber-com' },
+  { id:'doordash',    name:'DoorDash',      emoji:'🚗', sector:'ecommerce', industry:'Food Delivery',       li:'doordash' },
+  { id:'airbnb',      name:'Airbnb',        emoji:'🏠', sector:'ecommerce', industry:'Travel/Hospitality',  li:'airbnb' },
+  { id:'instacart',   name:'Instacart',     emoji:'🥦', sector:'ecommerce', industry:'Grocery Delivery',    li:'instacart' },
+  { id:'lyft',        name:'Lyft',          emoji:'🩷', sector:'ecommerce', industry:'Ride-Hailing',        li:'lyft' },
+
+  // Auto / EV / Space
+  { id:'tesla',       name:'Tesla',         emoji:'⚡', sector:'auto',      industry:'EV/AI',               li:'tesla-motors' },
+  { id:'waymo',       name:'Waymo',         emoji:'🚗', sector:'auto',      industry:'Autonomous Driving',  li:'waymo' },
+  { id:'rivian',      name:'Rivian',        emoji:'🟢', sector:'auto',      industry:'EV',                  li:'rivian' },
+  { id:'spacex',      name:'SpaceX',        emoji:'🚀', sector:'auto',      industry:'Space/Engineering',   li:'spacex' },
+  { id:'boeing',      name:'Boeing',        emoji:'✈️', sector:'auto',      industry:'Aerospace',           li:'boeing' },
+
+  // Health / Bio
+  { id:'unitedhealth',name:'UnitedHealth',  emoji:'🏥', sector:'health',    industry:'Health Insurance',    li:'unitedhealth-group' },
+  { id:'epic',        name:'Epic Systems',  emoji:'📋', sector:'health',    industry:'Health IT',           li:'epic-systems-corporation' },
+  { id:'tempus',      name:'Tempus',        emoji:'🧬', sector:'health',    industry:'AI/Genomics',         li:'tempus-labs' },
+
+  // Media / Social
+  { id:'netflix',     name:'Netflix',       emoji:'🔴', sector:'media',     industry:'Streaming',           li:'netflix' },
+  { id:'spotify',     name:'Spotify',       emoji:'🟢', sector:'media',     industry:'Music/Audio',         li:'spotify' },
+  { id:'tiktok',      name:'TikTok',        emoji:'🎵', sector:'media',     industry:'Social/Media',        li:'tiktok' },
+  { id:'snap',        name:'Snap',          emoji:'👻', sector:'media',     industry:'Social/AR',           li:'snap' },
+  { id:'reddit',      name:'Reddit',        emoji:'🟠', sector:'media',     industry:'Social/Community',    li:'reddit-com' },
+  { id:'discord',     name:'Discord',       emoji:'🟣', sector:'media',     industry:'Community/Gaming',    li:'discord' },
+  { id:'linkedin',    name:'LinkedIn',      emoji:'🔵', sector:'media',     industry:'Professional Network',li:'linkedin' },
+  { id:'roblox',      name:'Roblox',        emoji:'🎮', sector:'media',     industry:'Gaming/Metaverse',    li:'roblox' },
+];
+
+// ── Hiring tab state ──────────────────────────────────────
+let hmCheckedIds      = new Set(['amazon','google','oracle','coreweave','liquidstack']); // default checked = user's picks
+let hmPinnedIds       = new Set(['amazon','google','oracle','coreweave','liquidstack']);
+let hmCustomCompanies = []; // { id, name, emoji, industry }
+let hmSelectedKw      = 'we are hiring TPM';
+let hmSelectedHours   = 12;
+let hmSelectedCat     = 'all';
+let hmFilterText      = '';
+
+// ── URL builders ──────────────────────────────────────────
+function hmDatePosted(hours) {
+  if (hours <= 24)  return 'past-day';
+  if (hours <= 168) return 'past-week';
+  if (hours <= 720) return 'past-month';
+  return 'past-quarter';
+}
+
+function buildPostsUrl(co) {
+  const kw  = encodeURIComponent(hmSelectedKw + ' ' + co.name);
+  const dp  = hmDatePosted(hmSelectedHours);
+  const sec = hmSelectedHours * 3600;
+  // f_TPR gives precise sub-day filtering (e.g. past 12h or 16h); datePosted is the UI filter
+  return `https://www.linkedin.com/search/results/content/?keywords=${kw}&datePosted=${dp}&f_TPR=r${sec}&sortBy=date_posted&origin=FACETED_SEARCH`;
+}
+
+function buildJobsUrl(co) {
+  const kw  = encodeURIComponent('technical program manager');
+  const sec = hmSelectedHours * 3600;
+  const liId = co.li || encodeURIComponent(co.name.toLowerCase().replace(/\s+/g,'-'));
+  return `https://www.linkedin.com/jobs/search/?keywords=${kw}&f_C=${encodeURIComponent(liId)}&f_TPR=r${sec}&origin=JOB_SEARCH_PAGE_SEARCH_BUTTON`;
+}
+
+function buildPeopleUrl(co) {
+  const kw = encodeURIComponent('technical program manager ' + co.name);
+  return `https://www.linkedin.com/search/results/people/?keywords=${kw}&origin=FACETED_SEARCH`;
+}
+
+// ── Merge built-in + custom list ─────────────────────────
+function getAllCompanies() {
+  const customs = hmCustomCompanies.map(c => ({ ...c, sector:'custom' }));
+  return [...BUILT_IN_COMPANIES, ...customs];
+}
+
+function getFilteredCompanies() {
+  return getAllCompanies().filter(c => {
+    if (hmSelectedCat === 'pinned') return hmPinnedIds.has(c.id);
+    if (hmSelectedCat === 'custom') return c.sector === 'custom';
+    const catOk  = hmSelectedCat === 'all' || c.sector === hmSelectedCat;
+    const textOk = !hmFilterText || c.name.toLowerCase().includes(hmFilterText);
+    return catOk && textOk;
+  }).sort((a,b) => {
+    // Pinned first, then checked, then alpha
+    const ap = hmPinnedIds.has(a.id) ? 0 : 1;
+    const bp = hmPinnedIds.has(b.id) ? 0 : 1;
+    if (ap !== bp) return ap - bp;
+    const ac = hmCheckedIds.has(a.id) ? 0 : 1;
+    const bc = hmCheckedIds.has(b.id) ? 0 : 1;
+    if (ac !== bc) return ac - bc;
+    return a.name.localeCompare(b.name);
+  });
+}
+
+// ── Render company list ───────────────────────────────────
+function renderHMCompanies() {
+  const list    = document.getElementById('hmCompanyList');
+  const btn     = document.getElementById('hmOpenChecked');
+  const countEl = document.getElementById('hmCheckedCount');
+  const companies = getFilteredCompanies();
+  list.innerHTML = '';
+
+  if (!companies.length) {
+    list.innerHTML = '<div class="hm-empty">No companies match — try a different filter or add one above.</div>';
+  } else {
+    companies.forEach(co => {
+      const isChecked = hmCheckedIds.has(co.id);
+      const isPinned  = hmPinnedIds.has(co.id);
+      const isCustom  = co.sector === 'custom';
+
+      const row = document.createElement('div');
+      row.className = 'hm-row' + (isChecked?' checked':'') + (isPinned?' pinned':'');
+      row.innerHTML = `
+        <div class="hm-cb${isChecked?' on':''}" data-id="${co.id}"></div>
+        <div class="co-emoji">${co.emoji || '🏢'}</div>
+        <div class="co-info">
+          <div class="co-name">${co.name}</div>
+          <div class="co-meta">${co.industry}${isPinned?' · ⭐':''}</div>
+        </div>
+        <div class="co-pin" data-id="${co.id}" title="${isPinned?'Unpin':'Pin to My List'}">${isPinned?'⭐':'☆'}</div>
+        <div class="co-actions">
+          <button class="co-btn posts" title="Find hiring manager posts">Posts</button>
+          <button class="co-btn jobs"  title="TPM job listings">Jobs</button>
+          <button class="co-btn people" title="Find hiring contacts">People</button>
+          ${isCustom ? `<button class="co-btn del" title="Remove">✕</button>` : ''}
+        </div>
+      `;
+
+      // Checkbox toggle
+      row.querySelector('.hm-cb').addEventListener('click', (e) => {
+        e.stopPropagation();
+        const id = e.currentTarget.dataset.id;
+        if (hmCheckedIds.has(id)) hmCheckedIds.delete(id);
+        else hmCheckedIds.add(id);
+        saveHMState();
+        renderHMCompanies();
+      });
+
+      // Pin toggle
+      row.querySelector('.co-pin').addEventListener('click', (e) => {
+        e.stopPropagation();
+        const id = e.currentTarget.dataset.id;
+        if (hmPinnedIds.has(id)) hmPinnedIds.delete(id);
+        else hmPinnedIds.add(id);
+        saveHMState();
+        renderHMCompanies();
+        showToast(hmPinnedIds.has(id) ? '⭐ Pinned to My List' : 'Unpinned', 'info');
+      });
+
+      // Action buttons
+      row.querySelector('.co-btn.posts').addEventListener('click', (e) => {
+        e.stopPropagation();
+        chrome.tabs.create({ url: buildPostsUrl(co) });
+      });
+      row.querySelector('.co-btn.jobs').addEventListener('click', (e) => {
+        e.stopPropagation();
+        chrome.tabs.create({ url: buildJobsUrl(co) });
+      });
+      row.querySelector('.co-btn.people').addEventListener('click', (e) => {
+        e.stopPropagation();
+        chrome.tabs.create({ url: buildPeopleUrl(co) });
+      });
+
+      // Delete custom
+      if (isCustom) {
+        row.querySelector('.co-btn.del').addEventListener('click', (e) => {
+          e.stopPropagation();
+          hmCustomCompanies = hmCustomCompanies.filter(c => c.id !== co.id);
+          hmCheckedIds.delete(co.id);
+          hmPinnedIds.delete(co.id);
+          saveHMState();
+          renderHMCompanies();
+          showToast('Company removed', 'info');
+        });
+      }
+
+      // Row click = open posts
+      row.addEventListener('click', () => chrome.tabs.create({ url: buildPostsUrl(co) }));
+
+      list.appendChild(row);
+    });
+  }
+
+  // Update open-checked button
+  const checkedCount = hmCheckedIds.size;
+  countEl.textContent = checkedCount ? '(' + checkedCount + ')' : '';
+  btn.disabled = checkedCount === 0;
+}
+
+// ── Keyword chips ─────────────────────────────────────────
+function syncHMKwChips() {
+  document.querySelectorAll('#hmKwChips .hm-kw').forEach(c => {
+    c.classList.toggle('active', c.dataset.kw === hmSelectedKw);
+  });
+}
+document.querySelectorAll('#hmKwChips .hm-kw').forEach(chip => {
+  chip.addEventListener('click', () => {
+    hmSelectedKw = chip.dataset.kw;
+    syncHMKwChips();
+    saveHMState();
+  });
+});
+
+// ── Time chips ────────────────────────────────────────────
+function syncHMTimeChips() {
+  document.querySelectorAll('#hmTimeChips .hm-time').forEach(c => {
+    c.classList.toggle('active', parseInt(c.dataset.hours) === hmSelectedHours);
+  });
+}
+document.querySelectorAll('#hmTimeChips .hm-time').forEach(chip => {
+  chip.addEventListener('click', () => {
+    hmSelectedHours = parseInt(chip.dataset.hours);
+    syncHMTimeChips();
+    saveHMState();
+  });
+});
+
+// ── Category chips ────────────────────────────────────────
+function syncHMCatChips() {
+  document.querySelectorAll('#hmCatChips .hm-cat').forEach(c => {
+    c.classList.toggle('active', c.dataset.cat === hmSelectedCat);
+  });
+}
+document.querySelectorAll('#hmCatChips .hm-cat').forEach(chip => {
+  chip.addEventListener('click', () => {
+    hmSelectedCat = chip.dataset.cat;
+    syncHMCatChips();
+    renderHMCompanies();
+    saveHMState();
+  });
+});
+
+// ── Search filter ─────────────────────────────────────────
+document.getElementById('hmSearch').addEventListener('input', (e) => {
+  hmFilterText = e.target.value.trim().toLowerCase();
+  renderHMCompanies();
+});
+document.getElementById('hmClearSearch').addEventListener('click', () => {
+  document.getElementById('hmSearch').value = '';
+  hmFilterText = '';
+  renderHMCompanies();
+});
+
+// ── Add custom company ────────────────────────────────────
+document.getElementById('hmAddCustom').addEventListener('click', addCustomCompany);
+document.getElementById('hmCustomName').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') addCustomCompany();
+});
+
+function addCustomCompany() {
+  const input = document.getElementById('hmCustomName');
+  const name  = input.value.trim();
+  if (!name) return;
+  const id = 'custom-' + name.toLowerCase().replace(/[^a-z0-9]/g,'-') + '-' + Date.now();
+  const already = hmCustomCompanies.find(c => c.name.toLowerCase() === name.toLowerCase());
+  if (already || BUILT_IN_COMPANIES.find(c => c.name.toLowerCase() === name.toLowerCase())) {
+    showToast('Company already in list', 'info'); return;
+  }
+  const co = { id, name, emoji:'🏢', industry:'Custom', li: name.toLowerCase().replace(/\s+/g,'-') };
+  hmCustomCompanies.push(co);
+  hmCheckedIds.add(id); // auto-check new custom companies
+  hmPinnedIds.add(id);  // auto-pin them to My List too
+  input.value = '';
+  saveHMState();
+  // Switch to custom view so they see their company
+  hmSelectedCat = 'custom';
+  syncHMCatChips();
+  renderHMCompanies();
+  showToast('✓ ' + name + ' added & checked', 'success');
+}
+
+// ── Select all / none ─────────────────────────────────────
+document.getElementById('hmSelectAll').addEventListener('click', () => {
+  getFilteredCompanies().forEach(c => hmCheckedIds.add(c.id));
+  saveHMState();
+  renderHMCompanies();
+});
+document.getElementById('hmSelectNone').addEventListener('click', () => {
+  getFilteredCompanies().forEach(c => hmCheckedIds.delete(c.id));
+  saveHMState();
+  renderHMCompanies();
+});
+
+// ── Open checked ──────────────────────────────────────────
+document.getElementById('hmOpenChecked').addEventListener('click', () => {
+  const toOpen = getAllCompanies().filter(c => hmCheckedIds.has(c.id));
+  if (!toOpen.length) return;
+  toOpen.forEach(co => chrome.tabs.create({ url: buildPostsUrl(co), active: false }));
+  showToast('Opened ' + toOpen.length + ' hiring searches', 'success');
+});
